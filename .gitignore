@@ -1,0 +1,17 @@
+node_modules/
+dist/
+.env*
+*.log
+.DS_Store
+
+# Real places, prices and photos never go into this public repository
+/data/
+/photos/
+/backups/
+*.db
+*.db-*
+*.sqlite*
+
+.worktrees/
+.bot/
+.artifacts/
