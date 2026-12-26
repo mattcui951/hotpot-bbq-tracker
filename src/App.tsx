@@ -1,31 +1,30 @@
-import { useEffect, useRef, useState, type ChangeEvent } from 'react';
-import { Pot } from './Pot';
-import {
-  NO_SCORES, PARTS, PART_NAMES, TIPS, alcoholTooBig, dollars, latestScores, parseMoney, parsePeople, priceEach,
-  type Part, type Score,
-} from './rules';
-import { KEY, load, save, type Data, type Draft, type Visit } from './store';
+import { useEffect, useRef, useState } from 'react';
+import { Arrow, Bill, Panels, Question, picture } from './Rate';
+import { Saved } from './Saved';
+import { NO_SCORES, PARTS, PART_NAMES, THIS, latestScores, wholePrice, type Part, type Score } from './rules';
+import { BILL_STEP, KEY, load, save, type Data, type Draft, type Visit, type Who } from './store';
 
 const storage = () => window.localStorage;
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-const SAVED_BAR_MS = 10_000;
-// A second tap of a double tap on Save must not reach anything on the screen that follows.
+const BAR_MS = 10_000;
+// The second tap of a double tap on "Throw it away" must not reach the Undo that appears.
 const DOUBLE_TAP_MS = 500;
 
-function newDraft(tip: number): Draft {
+function newDraft(way: Who, tip: number): Draft {
   const now = new Date();
   const two = (n: number) => String(n).padStart(2, '0');
   return {
+    way, step: 0, scores: NO_SCORES, bill: 0, drinks: 0, people: null, tip,
     date: `${now.getFullYear()}-${two(now.getMonth() + 1)}-${two(now.getDate())}`,
     meal: now.getHours() < 16 ? 'lunch' : 'dinner',
-    scores: NO_SCORES, history: [], bill: '', people: '', alcohol: '', tip, note: '', ms: 0,
+    ms: 0,
   };
 }
 
 const when = (v: Visit) => `${Number(v.date.slice(8))} ${MONTHS[Number(v.date.slice(5, 7)) - 1]}, ${v.meal}`;
 const priceText = (v: Visit) => {
-  const each = priceEach(v.bill, v.people, v.alcohol, v.tip);
-  return each === null ? 'No price yet' : `${dollars(each)} each`;
+  const each = wholePrice(v);
+  return each === null ? 'No price yet' : `$${each} each`;
 };
 const secondsText = (n: number) => `${n} ${n === 1 ? 'second' : 'seconds'}`;
 const scoreLine = (v: Visit) =>
@@ -34,20 +33,22 @@ const scoreLine = (v: Visit) =>
 export function App() {
   const [initial] = useState(() => load(storage));
   const [data, setData] = useState<Data>(initial.data);
-  const [screen, setScreen] = useState<'place' | 'rate'>(initial.data.draft ? 'rate' : 'place');
-  const [restored, setRestored] = useState(initial.data.draft !== null);
-  const [saved, setSaved] = useState<{ id: string; draft: Draft; at: number } | null>(null);
+  // A draft of one person opens where it was. One scored together waits on the place, as the panels have no way out.
+  const [screen, setScreen] = useState<'place' | 'intro' | 'rate' | 'saved'>(initial.data.draft?.way === 'me' ? 'rate' : 'place');
+  const [notSaved, setNotSaved] = useState(initial.data.draft?.way === 'me');
+  const [slide, setSlide] = useState(false);
+  const [saved, setSaved] = useState<{ id: string; draft: Draft } | null>(null);
+  const [thrown, setThrown] = useState<{ draft: Draft; at: number } | null>(null);
   const [asking, setAsking] = useState(false);
-  const [more, setMore] = useState(false);
-  // The field being typed in: its message waits until focus leaves or Save is tapped.
-  const [typing, setTyping] = useState<keyof Draft | null>(null);
   const [unreadable, setUnreadable] = useState(initial.unreadable);
   const [writeFailed, setWriteFailed] = useState(!initial.writable);
 
-  // Time on the draft that is not yet in draft.ms. Runs only while the Rate screen is showing and the page is visible.
+  // Time on the draft that is not yet in draft.ms. Runs only while it is being rated and the page is visible.
   const since = useRef<number | null>(null);
   const latest = useRef(data);
   const writable = useRef(initial.writable);
+  // The line for next time of a visit that was undone, for when it is saved again.
+  const undoneNote = useRef('');
 
   function withTime(d: Data): Data {
     const now = performance.now();
@@ -95,8 +96,10 @@ export function App() {
       latest.current = next.data;
       setData(next.data);
       setUnreadable(next.unreadable);
-      setSaved(null); // its Undo would overwrite the newer data
-      if (!next.data.draft) setScreen('place');
+      // Their Undo would overwrite the newer data.
+      setThrown(null);
+      setSaved(null);
+      setScreen((s) => (s === 'saved' || (s === 'rate' && !next.data.draft) ? 'place' : s));
     }
     const stored = (e: StorageEvent) => (e.key === KEY || e.key === null) && reload();
     const shown = (e: PageTransitionEvent) => e.persisted && reload();
@@ -109,44 +112,45 @@ export function App() {
   }, []);
 
   useEffect(() => {
-    if (!saved) return;
-    const timer = setTimeout(() => setSaved(null), SAVED_BAR_MS);
+    if (!thrown) return;
+    const timer = setTimeout(() => setThrown(null), BAR_MS);
     return () => clearTimeout(timer);
-  }, [saved]);
-
-  useEffect(() => {
-    window.scrollTo(0, 0);
-  }, [screen]);
+  }, [thrown]);
 
   const draft = data.draft;
+  useEffect(() => {
+    window.scrollTo(0, 0);
+  }, [screen, draft?.step]);
+
   const edit = (change: Partial<Draft>) => {
     const now = withTime(latest.current);
     if (now.draft) commit({ ...now, draft: { ...now.draft, ...change } });
   };
+  const score = (part: Part, s: Score) => edit({ scores: { ...latest.current.draft!.scores, [part]: s } });
+  const goTo = (step: number) => {
+    setSlide(step > latest.current.draft!.step);
+    edit({ step });
+  };
 
-  function setScore(part: Part, score: Score) {
-    const d = latest.current.draft!;
-    if (d.scores[part] === score) return;
-    edit({ scores: { ...d.scores, [part]: score }, history: [...d.history, d.scores] });
-  }
-
-  function rate() {
-    setSaved(null);
+  function open() {
+    setThrown(null);
     setAsking(false);
-    setMore(false);
-    setTyping(null);
-    if (!latest.current.draft) {
-      commit({ ...latest.current, draft: newDraft(latest.current.tip) });
-    }
+    setSlide(false);
     setScreen('rate');
   }
 
-  function back() {
+  function start(way: Who) {
+    undoneNote.current = '';
+    commit({ ...latest.current, draft: newDraft(way, latest.current.tip) });
+    open();
+  }
+
+  /** Back on the first question: a draft with nothing in it goes. */
+  function leave() {
     const now = withTime(latest.current);
     const d = now.draft!;
-    const untouched = !d.history.length && !d.bill && !d.people && !d.alcohol && !d.note && d.tip === now.tip;
-    commit(untouched ? { ...now, draft: null } : now);
-    if (untouched) setRestored(false);
+    const empty = PARTS.every((p) => d.scores[p] === null) && !d.bill && !d.drinks && d.people === null && d.tip === now.tip;
+    commit(empty ? { ...now, draft: null } : now);
     setScreen('place');
   }
 
@@ -158,23 +162,24 @@ export function App() {
       id: `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`,
       savedAt: new Date().toISOString(),
       date: d.date, meal: d.meal, scores: d.scores,
-      bill: parseMoney(d.bill), people: parsePeople(d.people), alcohol: parseMoney(d.alcohol), tip: d.tip,
-      currency: 'CAD', who: 'me', type: 'hotpot',
-      note: d.note.trim(),
+      bill: d.bill || null, people: d.people, alcohol: d.drinks || null, tip: d.tip,
+      currency: 'CAD', who: d.way, type: 'hotpot',
+      note: undoneNote.current,
       seconds: Math.round(d.ms / 1000),
     };
+    undoneNote.current = '';
     commit({ ...now, visits: [visit, ...now.visits], draft: null, tip: d.tip });
-    setSaved({ id: visit.id, draft: d, at: performance.now() });
-    setRestored(false);
-    setScreen('place');
+    setSaved({ id: visit.id, draft: d });
+    setNotSaved(false);
+    setScreen('saved');
   }
 
   function undoSave() {
-    if (!saved) return;
-    commit({ ...latest.current, visits: latest.current.visits.filter((v) => v.id !== saved.id), draft: saved.draft });
+    const { id, draft } = saved!;
+    undoneNote.current = latest.current.visits.find((v) => v.id === id)?.note ?? '';
+    commit({ ...latest.current, visits: latest.current.visits.filter((v) => v.id !== id), draft: { ...draft, step: BILL_STEP } });
     setSaved(null);
-    setMore(false);
-    setScreen('rate');
+    open();
   }
 
   const warnings = (
@@ -184,141 +189,115 @@ export function App() {
     </>
   );
 
-  if (screen === 'rate' && draft) {
-    const bill = parseMoney(draft.bill);
-    const people = parsePeople(draft.people);
-    const alcohol = parseMoney(draft.alcohol);
-    const tooBig = alcoholTooBig(bill, alcohol, draft.tip);
-    // Text that is there but cannot be used is never dropped: it blocks Save and the price.
-    const badBill = draft.bill !== '' && bill === null;
-    const badPeople = draft.people !== '' && people === null;
-    const badAlcohol = draft.alcohol !== '' && alcohol === null;
-    const invalid = badBill || badPeople || badAlcohol;
-    const each = invalid ? null : priceEach(bill, people, alcohol, draft.tip);
-    const canSave = !invalid && !tooBig && (each !== null || PARTS.some((p) => draft.scores[p] !== null));
-    const note = draft.note.trim();
-    const summary =
-      [alcohol !== null && `Alcohol $${(alcohol / 100).toFixed(2)}, tip ${draft.tip}%`, note].filter(Boolean).join(', ') ||
-      'Alcohol, next time';
-    const warning = (shown: boolean, text: string) => shown && <p className="warning small" role="alert">{text}</p>;
-    const alcoholWarning = badAlcohol
-      ? warning(typing !== 'alcohol', 'Type an amount like 231.40')
-      : warning(tooBig, 'The alcohol is more than the bill');
-    const field = (name: 'bill' | 'people' | 'alcohol') => ({
-      value: draft[name],
-      autoComplete: 'off',
-      onChange: (e: ChangeEvent<HTMLInputElement>) => {
-        setTyping(name);
-        edit({ [name]: e.target.value });
-      },
-      onBlur: () => setTyping(null),
-    });
-
+  const justSaved = saved && data.visits.find((v) => v.id === saved.id);
+  if (screen === 'saved' && justSaved) {
     return (
-      <main className="rate">
-        {warnings}
-        <header>
-          <button type="button" className="back" aria-label="Back" onClick={back}>
-            <svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><path d="M15 5l-7 7 7 7" /></svg>
-          </button>
-          <div>
-            <h1>Copper Crane</h1>
-            {restored && <p className="secondary small">Not saved yet</p>}
-          </div>
-          <button
-            type="button"
-            className="quiet"
-            disabled={!draft.history.length}
-            onClick={() => edit({ scores: draft.history.at(-1)!, history: draft.history.slice(0, -1) })}
-          >
-            Undo
-          </button>
-        </header>
-        <Pot scores={draft.scores} onSet={setScore} />
-        <div className="money">
-          <label>
-            Bill total
-            <input inputMode="decimal" placeholder="Tax and tip in" {...field('bill')} />
-          </label>
-          <label>
-            People
-            <input inputMode="numeric" {...field('people')} />
-          </label>
-          <output className="serif">{each === null ? '-' : `${dollars(each)} each`}</output>
-        </div>
-        <div className="warnings">
-          {warning(badBill && typing !== 'bill', 'Type an amount like 231.40')}
-          {warning(badPeople && typing !== 'people', 'Type a whole number, 1 to 99')}
-          {/* With More closed both land here; the same sentence once, so that the screen still fits. */}
-          {!more && !(badAlcohol && badBill && typing !== 'bill') && alcoholWarning}
-        </div>
-        <button type="button" className="more" aria-expanded={more} onClick={() => setMore(!more)}>
-          <span>More</span>
-          <span className="secondary summary">{summary}</span>
-        </button>
-        {more && (
-          <div className="more-fields">
-            <label>
-              Alcohol on the bill
-              <input inputMode="decimal" placeholder="Menu price" {...field('alcohol')} />
-            </label>
-            {alcoholWarning}
-            <fieldset>
-              <legend>Tip</legend>
-              {TIPS.map((t) => (
-                <label key={t} className="tip">
-                  <input type="radio" name="tip" checked={draft.tip === t} onChange={() => edit({ tip: t })} />
-                  <span>{t}%</span>
-                </label>
-              ))}
-            </fieldset>
-            <label>
-              For next time
-              <input maxLength={120} value={draft.note} onChange={(e) => edit({ note: e.target.value })} />
-            </label>
-          </div>
+      <Saved
+        visit={justSaved}
+        visits={data.visits}
+        warnings={warnings}
+        onUndo={undoSave}
+        onNote={(note) => commit({ ...latest.current, visits: latest.current.visits.map((v) => (v.id === justSaved.id ? { ...v, note } : v)) })}
+        onDone={() => setScreen('place')}
+      />
+    );
+  }
+
+  if (screen === 'rate' && draft) {
+    const toBill = () => goTo(BILL_STEP);
+    return (
+      // "Not saved yet" goes with the first tap.
+      <div onPointerDownCapture={() => setNotSaved(false)}>
+        {writeFailed || unreadable ? <div className="over">{warnings}</div> : null}
+        {draft.step >= BILL_STEP ? (
+          <Bill draft={draft} notSaved={notSaved} onChange={edit} onSave={saveVisit} onBack={() => goTo(draft.way === 'me' ? PARTS.length - 1 : 0)} />
+        ) : draft.way === 'table' ? (
+          <Panels draft={draft} onScore={score} onBill={toBill} />
+        ) : (
+          <Question
+            key={draft.step}
+            draft={draft}
+            slide={slide}
+            notSaved={notSaved}
+            onAnswer={(s) => score(PARTS[draft.step], s)}
+            onNext={() => goTo(draft.step + 1)}
+            onBack={() => (draft.step ? goTo(draft.step - 1) : leave())}
+          />
         )}
-        {/* aria-disabled, not disabled: a tap on the inactive button still has to bring up the messages. */}
-        <button type="button" className="primary" aria-disabled={!canSave} onClick={() => (canSave ? saveVisit() : setTyping(null))}>Save</button>
+      </div>
+    );
+  }
+
+  if (screen === 'intro') {
+    return (
+      <main className="screen">
+        {warnings}
+        <header><Arrow onClick={() => setScreen('place')} /></header>
+        <div className="intro">
+          <p>Put the phone in the middle of the table. Each of you scores the part in front of you.</p>
+          <button type="button" className="primary" onClick={() => start('table')}>Start</button>
+        </div>
       </main>
     );
   }
 
   const newest = data.visits[0];
+  const scores = latestScores(data.visits);
   return (
-    <main
-      className={saved ? 'place with-bar' : 'place'}
-      onClickCapture={(e) => {
-        if (saved && performance.now() - saved.at < DOUBLE_TAP_MS) e.stopPropagation();
-      }}
-    >
-      {warnings}
-      <div className="title">
-        <h1>Copper Crane</h1>
-        <p className="serif" lang="zh-Hans">铜鹤火锅</p>
-        <p className="secondary">Markham</p>
-      </div>
-      <Pot scores={latestScores(data.visits)} />
-      {newest ? (
-        <div className="latest">
-          <p className="price serif">{priceText(newest)}</p>
-          <p>{when(newest)}</p>
-          <p className="secondary">This rating took {secondsText(newest.seconds)}</p>
+    <main className="screen place-screen">
+      <div className={thrown ? 'first with-bar' : 'first'}>
+        {warnings}
+        <div className="title">
+          <h1>{THIS}</h1>
+          <p className="serif" lang="zh-Hans">铜鹤火锅</p>
+          <p>Markham</p>
         </div>
-      ) : (
-        <p className="latest secondary">Not rated yet</p>
-      )}
-      <button type="button" className="primary" onClick={rate}>Rate</button>
+        <div className="tiles">
+          {PARTS.map((p) => (
+            <div key={p} className="tile" style={{ backgroundImage: `url(${picture(p)})` }}>
+              <span>{PART_NAMES[p]}</span>
+              <strong className={scores[p] === null ? 'unscored' : scores[p] === 'none' ? 'none' : undefined}>
+                {scores[p] === null ? 'Not scored' : scores[p] === 'none' ? 'None' : scores[p]}
+              </strong>
+            </div>
+          ))}
+        </div>
+        <p className="latest">{newest ? `${priceText(newest)}, ${when(newest)}` : 'Not rated yet'}</p>
+        {newest?.note.trim() && <p className="next-time">Next time: {newest.note.trim()}</p>}
+        <div className="actions">
+          {draft ? (
+            <>
+              <button type="button" className="primary" onClick={open}>Continue rating</button>
+              <button
+                type="button"
+                className="text"
+                onClick={() => {
+                  setThrown({ draft, at: performance.now() });
+                  setNotSaved(false);
+                  commit({ ...latest.current, draft: null });
+                }}
+              >
+                Throw it away
+              </button>
+            </>
+          ) : (
+            <>
+              <button type="button" className="primary" onClick={() => start('me')}>Rate this dinner</button>
+              <button type="button" className="outline" onClick={() => { setThrown(null); setScreen('intro'); }}>Score together</button>
+            </>
+          )}
+        </div>
+      </div>
       {newest && (
         <>
           <h2>Visits</h2>
           <ul>
             {data.visits.map((v) => (
               <li key={v.id}>
-                <p>{when(v)}</p>
+                <p>{when(v)}{v.who === 'table' && ', scored together'}</p>
                 <p>{scoreLine(v)}</p>
-                <p className="secondary">{priceText(v)}, {secondsText(v.seconds)}</p>
-                {v.note && <p className="secondary">{v.note}</p>}
+                <p>{priceText(v)}, {secondsText(v.seconds)}</p>
+                {v.note.trim() && <p>{v.note.trim()}</p>}
               </li>
             ))}
           </ul>
@@ -331,8 +310,7 @@ export function App() {
             type="button"
             onClick={() => {
               commit({ ...latest.current, visits: [], draft: null });
-              setRestored(false);
-              setSaved(null);
+              setThrown(null);
               setAsking(false);
             }}
           >
@@ -341,12 +319,21 @@ export function App() {
           <button type="button" autoFocus onClick={() => setAsking(false)}>Keep</button>
         </div>
       ) : (
-        <button type="button" className="quiet delete" onClick={() => setAsking(true)}>Delete all test ratings</button>
+        <button type="button" className="text delete" onClick={() => setAsking(true)}>Delete all test ratings</button>
       )}
-      {saved && (
+      {thrown && (
         <div className="bar" role="status">
-          <span>Saved</span>
-          <button type="button" onClick={undoSave}>Undo</button>
+          <span>Thrown away</span>
+          <button
+            type="button"
+            onClick={() => {
+              if (performance.now() - thrown.at < DOUBLE_TAP_MS) return;
+              commit({ ...latest.current, draft: thrown.draft });
+              setThrown(null);
+            }}
+          >
+            Undo
+          </button>
         </div>
       )}
     </main>

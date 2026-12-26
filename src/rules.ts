@@ -19,7 +19,19 @@ export function parsePeople(text: string): number | null {
   return n >= 1 && n <= 99 ? n : null;
 }
 
-/** Alcohol with 13% tax and the tip is more than the bill. Integer arithmetic, in hundredths of a cent. */
+/** One key of a card machine's pad: digits come in from the right, at most 7 of them. */
+export function pressKey(cents: number, key: string): number {
+  if (key === 'delete') return Math.floor(cents / 10);
+  const next = Number(`${cents}${key}`);
+  return next <= 9_999_999 ? next : cents;
+}
+
+/** The "8+" button: 8 first, then one more each tap up to 20. A larger number from before stays. */
+export function morePeople(people: number | null): number {
+  return people === null || people < 8 ? 8 : Math.max(people, Math.min(people + 1, 20));
+}
+
+/** Drinks with 13% tax and the tip are more than the bill. Integer arithmetic, in hundredths of a cent. */
 export function alcoholTooBig(bill: number | null, alcohol: number | null, tip: number): boolean {
   return bill !== null && alcohol !== null && alcohol * (113 + tip) > bill * 100;
 }
@@ -32,10 +44,7 @@ export function priceEach(bill: number | null, people: number | null, alcohol: n
 
 export const dollars = (cents: number) => `$${Math.round(cents / 100)}`;
 
-/** `distance` is from the pot's centre, as a fraction of the inner radius. */
-export function scoreAt(distance: number): number {
-  return Math.min(10, Math.max(1, Math.ceil(distance * 10 - 1e-9)));
-}
+type Rated = { scores: Scores; bill: number | null; people: number | null; alcohol: number | null; tip: number };
 
 /** Visits newest first. A later visit replaces a part only if it scored it or said None. */
 export function latestScores(visits: { scores: Scores }[]): Scores {
@@ -44,4 +53,41 @@ export function latestScores(visits: { scores: Scores }[]): Scores {
   return latest;
 }
 
-export const scoreText = (s: Score) => (s === null ? 'not scored' : s === 'none' ? 'none' : `${s} out of 10`);
+/** A visit's price each in whole dollars. */
+export function wholePrice(v: Omit<Rated, 'scores'>): number | null {
+  const each = priceEach(v.bill, v.people, v.alcohol, v.tip);
+  return each === null ? null : Math.round(each / 100);
+}
+
+/** The place as it stands: latest score of each part, and the latest price that is known. */
+export function ownPlace(visits: Rated[]) {
+  return { scores: latestScores(visits), price: visits.map(wholePrice).find((p) => p !== null) ?? null };
+}
+
+/** The three made-up places that are already known. */
+export const PLACES: { name: string; price: number; scores: Record<Part, number> }[] = [
+  { name: 'Red Lantern', price: 29, scores: { broth: 5, meat: 7, sauce: 9, service: 5 } },
+  { name: 'Snow Lamb', price: 35, scores: { broth: 7, meat: 9, sauce: 5, service: 9 } },
+  { name: 'Old Ferry', price: 66, scores: { broth: 9, meat: 5, sauce: 7, service: 7 } },
+];
+
+export const THIS = 'Copper Crane';
+
+/** The list for one part. `price` is in whole dollars; a `limit` of Infinity is any price. */
+export function land(part: Part, limit: number, price: number | null, score: Score) {
+  const word = PART_NAMES[part].toLowerCase();
+  const all = PLACES.map((p) => ({ name: p.name, price: p.price, score: p.scores[part] }));
+  if (typeof score === 'number' && price !== null) all.push({ name: THIS, price, score });
+  const rows = all.filter((p) => p.price <= limit).sort((a, b) => b.score - a.score || a.price - b.price);
+  const byPrice = [...all].sort((a, b) => a.price - b.price);
+  let money: string | null = null;
+  if (!rows.length) {
+    money = `Nothing up to $${limit}. Cheapest: ${byPrice[0].name}, $${byPrice[0].price}`;
+  } else {
+    const better = byPrice.find((p) => p.price > limit && p.score > rows[0].score);
+    if (better) money = `$${better.price - limit} over: ${better.name}, ${word} ${better.score} instead of ${rows[0].score}`;
+  }
+  const missing =
+    score === 'none' ? `No ${word} here` : score === null ? 'Not scored' : price === null ? `No price yet, ${word} ${score}` : null;
+  return { rows, money, missing };
+}

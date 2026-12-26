@@ -10,7 +10,8 @@ A tracker to remember and compare hot pot and barbecue restaurants.
 - "None" and "not scored" never count as zero.
 - Price is per person, with tax and tip and without alcohol.
 - Cloudflare later, with OpenFreeMap as the map.
-- Copper look.
+- Rating is one question at a time, on a dark look with food photos. "Score together" (everyone at once) is an extra.
+- The copper look is out.
 
 ## Rules
 

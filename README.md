@@ -1,13 +1,15 @@
 # Hot pot and barbecue tracker
 
-A tracker for hot pot and barbecue restaurants. This is the first step: one working screen with a made-up restaurant.
+A tracker for hot pot and barbecue restaurants. So far: one made-up restaurant, Copper Crane.
 
 ## What works now
 
-- Rate the made-up restaurant Copper Crane by filling a round pot with your finger: broth, meat, sauce bar and service.
-- Type the bill and the number of people to get the price per person, with alcohol taken out.
-- Save, close the page, open it again: everything is still there, including a rating you have not saved yet.
-- Undo, and delete all test ratings.
+- See the latest broth, meat, sauce bar and service scores on food photos, with the last price each.
+- Rate a dinner one question at a time, then type the bill on a number pad. Drinks can be taken off the price.
+- "Score together": everyone scores one part at once, with the phone in the middle of the table.
+- After saving: undo, see where the dinner lands among three made-up places, and write a line for next time.
+- Close the page in the middle of a rating and continue later.
+- Delete all test ratings.
 
 Ratings are kept only in the browser on the phone. There is no list of places, map, search, account, photo or offline use yet.
 
