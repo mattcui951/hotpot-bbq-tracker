@@ -15,3 +15,6 @@ dist/
 .worktrees/
 .bot/
 .artifacts/
+check/
+test-results/
+playwright-report/
