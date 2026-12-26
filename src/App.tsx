@@ -1,10 +1,10 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ChangeEvent } from 'react';
 import { Pot } from './Pot';
 import {
   NO_SCORES, PARTS, PART_NAMES, TIPS, alcoholTooBig, dollars, latestScores, parseMoney, parsePeople, priceEach,
   type Part, type Score,
 } from './rules';
-import { load, save, type Data, type Draft, type Visit } from './store';
+import { KEY, load, save, type Data, type Draft, type Visit } from './store';
 
 const storage = () => window.localStorage;
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -39,11 +39,15 @@ export function App() {
   const [saved, setSaved] = useState<{ id: string; draft: Draft; at: number } | null>(null);
   const [asking, setAsking] = useState(false);
   const [more, setMore] = useState(false);
+  // The field being typed in: its message waits until focus leaves or Save is tapped.
+  const [typing, setTyping] = useState<keyof Draft | null>(null);
+  const [unreadable, setUnreadable] = useState(initial.unreadable);
   const [writeFailed, setWriteFailed] = useState(!initial.writable);
 
-  // Time on the draft that is not yet in draft.ms, counted only while the page is visible.
-  const since = useRef<number | null>(document.visibilityState === 'visible' ? performance.now() : null);
+  // Time on the draft that is not yet in draft.ms. Runs only while the Rate screen is showing and the page is visible.
+  const since = useRef<number | null>(null);
   const latest = useRef(data);
+  const writable = useRef(initial.writable);
 
   function withTime(d: Data): Data {
     const now = performance.now();
@@ -56,26 +60,51 @@ export function App() {
   function commit(next: Data) {
     latest.current = next;
     setData(next);
-    if (initial.writable) setWriteFailed(!save(storage, next));
+    if (writable.current) setWriteFailed(!save(storage, next));
   }
 
   useEffect(() => {
+    if (screen !== 'rate') return;
+    const show = () => {
+      if (document.visibilityState === 'visible') since.current ??= performance.now();
+    };
+    // Writes only if there is time to add: a tab that changed nothing must not write.
     function hide() {
       if (since.current === null) return;
       commit(withTime(latest.current));
       since.current = null;
     }
-    function show() {
-      since.current ??= performance.now();
-    }
     const change = () => (document.visibilityState === 'hidden' ? hide() : show());
+    show();
     document.addEventListener('visibilitychange', change);
     window.addEventListener('pagehide', hide);
     window.addEventListener('pageshow', show);
     return () => {
+      since.current = null;
       document.removeEventListener('visibilitychange', change);
       window.removeEventListener('pagehide', hide);
       window.removeEventListener('pageshow', show);
+    };
+  }, [screen]);
+
+  // Another tab wrote, or this one comes back from the back-forward cache: take what is stored.
+  useEffect(() => {
+    function reload() {
+      const next = load(storage);
+      writable.current = next.writable;
+      latest.current = next.data;
+      setData(next.data);
+      setUnreadable(next.unreadable);
+      setSaved(null); // its Undo would overwrite the newer data
+      if (!next.data.draft) setScreen('place');
+    }
+    const stored = (e: StorageEvent) => (e.key === KEY || e.key === null) && reload();
+    const shown = (e: PageTransitionEvent) => e.persisted && reload();
+    window.addEventListener('storage', stored);
+    window.addEventListener('pageshow', shown);
+    return () => {
+      window.removeEventListener('storage', stored);
+      window.removeEventListener('pageshow', shown);
     };
   }, []);
 
@@ -105,11 +134,20 @@ export function App() {
     setSaved(null);
     setAsking(false);
     setMore(false);
+    setTyping(null);
     if (!latest.current.draft) {
-      since.current = performance.now();
       commit({ ...latest.current, draft: newDraft(latest.current.tip) });
     }
     setScreen('rate');
+  }
+
+  function back() {
+    const now = withTime(latest.current);
+    const d = now.draft!;
+    const untouched = !d.history.length && !d.bill && !d.people && !d.alcohol && !d.note && d.tip === now.tip;
+    commit(untouched ? { ...now, draft: null } : now);
+    if (untouched) setRestored(false);
+    setScreen('place');
   }
 
   function saveVisit() {
@@ -133,7 +171,6 @@ export function App() {
 
   function undoSave() {
     if (!saved) return;
-    since.current = performance.now();
     commit({ ...latest.current, visits: latest.current.visits.filter((v) => v.id !== saved.id), draft: saved.draft });
     setSaved(null);
     setMore(false);
@@ -142,7 +179,7 @@ export function App() {
 
   const warnings = (
     <>
-      {initial.unreadable && <p className="warning" role="alert">The saved ratings could not be read. A copy was kept.</p>}
+      {unreadable && <p className="warning" role="alert">The saved ratings could not be read. A copy was kept.</p>}
       {writeFailed && <p className="warning" role="alert">This phone did not save it</p>}
     </>
   );
@@ -152,19 +189,36 @@ export function App() {
     const people = parsePeople(draft.people);
     const alcohol = parseMoney(draft.alcohol);
     const tooBig = alcoholTooBig(bill, alcohol, draft.tip);
-    const each = priceEach(bill, people, alcohol, draft.tip);
-    const canSave = !tooBig && (each !== null || PARTS.some((p) => draft.scores[p] !== null));
+    // Text that is there but cannot be used is never dropped: it blocks Save and the price.
+    const badBill = draft.bill !== '' && bill === null;
+    const badPeople = draft.people !== '' && people === null;
+    const badAlcohol = draft.alcohol !== '' && alcohol === null;
+    const invalid = badBill || badPeople || badAlcohol;
+    const each = invalid ? null : priceEach(bill, people, alcohol, draft.tip);
+    const canSave = !invalid && !tooBig && (each !== null || PARTS.some((p) => draft.scores[p] !== null));
     const note = draft.note.trim();
     const summary =
       [alcohol !== null && `Alcohol $${(alcohol / 100).toFixed(2)}, tip ${draft.tip}%`, note].filter(Boolean).join(', ') ||
       'Alcohol, next time';
-    const tooBigText = tooBig && <p className="warning" role="alert">The alcohol is more than the bill</p>;
+    const warning = (shown: boolean, text: string) => shown && <p className="warning small" role="alert">{text}</p>;
+    const alcoholWarning = badAlcohol
+      ? warning(typing !== 'alcohol', 'Type an amount like 231.40')
+      : warning(tooBig, 'The alcohol is more than the bill');
+    const field = (name: 'bill' | 'people' | 'alcohol') => ({
+      value: draft[name],
+      autoComplete: 'off',
+      onChange: (e: ChangeEvent<HTMLInputElement>) => {
+        setTyping(name);
+        edit({ [name]: e.target.value });
+      },
+      onBlur: () => setTyping(null),
+    });
 
     return (
       <main className="rate">
         {warnings}
         <header>
-          <button type="button" className="back" aria-label="Back" onClick={() => setScreen('place')}>
+          <button type="button" className="back" aria-label="Back" onClick={back}>
             <svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><path d="M15 5l-7 7 7 7" /></svg>
           </button>
           <div>
@@ -184,15 +238,20 @@ export function App() {
         <div className="money">
           <label>
             Bill total
-            <input inputMode="decimal" placeholder="Tax and tip in" autoComplete="off" value={draft.bill} onChange={(e) => edit({ bill: e.target.value })} />
+            <input inputMode="decimal" placeholder="Tax and tip in" {...field('bill')} />
           </label>
           <label>
             People
-            <input inputMode="numeric" autoComplete="off" value={draft.people} onChange={(e) => edit({ people: e.target.value })} />
+            <input inputMode="numeric" {...field('people')} />
           </label>
           <output className="serif">{each === null ? '-' : `${dollars(each)} each`}</output>
         </div>
-        {!more && tooBigText}
+        <div className="warnings">
+          {warning(badBill && typing !== 'bill', 'Type an amount like 231.40')}
+          {warning(badPeople && typing !== 'people', 'Type a whole number, 1 to 99')}
+          {/* With More closed both land here; the same sentence once, so that the screen still fits. */}
+          {!more && !(badAlcohol && badBill && typing !== 'bill') && alcoholWarning}
+        </div>
         <button type="button" className="more" aria-expanded={more} onClick={() => setMore(!more)}>
           <span>More</span>
           <span className="secondary summary">{summary}</span>
@@ -201,9 +260,9 @@ export function App() {
           <div className="more-fields">
             <label>
               Alcohol on the bill
-              <input inputMode="decimal" placeholder="Menu price" autoComplete="off" value={draft.alcohol} onChange={(e) => edit({ alcohol: e.target.value })} />
+              <input inputMode="decimal" placeholder="Menu price" {...field('alcohol')} />
             </label>
-            {tooBigText}
+            {alcoholWarning}
             <fieldset>
               <legend>Tip</legend>
               {TIPS.map((t) => (
@@ -219,7 +278,8 @@ export function App() {
             </label>
           </div>
         )}
-        <button type="button" className="primary" disabled={!canSave} onClick={saveVisit}>Save</button>
+        {/* aria-disabled, not disabled: a tap on the inactive button still has to bring up the messages. */}
+        <button type="button" className="primary" aria-disabled={!canSave} onClick={() => (canSave ? saveVisit() : setTyping(null))}>Save</button>
       </main>
     );
   }
@@ -270,7 +330,8 @@ export function App() {
           <button
             type="button"
             onClick={() => {
-              commit({ ...latest.current, visits: [] });
+              commit({ ...latest.current, visits: [], draft: null });
+              setRestored(false);
               setSaved(null);
               setAsking(false);
             }}

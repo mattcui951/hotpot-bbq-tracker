@@ -32,6 +32,8 @@ main > * { flex: none; }
 .secondary { color: var(--secondary); }
 .small { font-size: 14px; }
 .warning { color: var(--copper); }
+.warnings { margin: -6px 0; }
+.warnings:empty { display: none; }
 
 button, input { font: inherit; color: inherit; }
 button {
@@ -48,8 +50,8 @@ button {
 button.quiet, button.back { border-color: transparent; background: none; }
 button.quiet:disabled { opacity: 0.4; cursor: default; }
 button.primary { width: 100%; min-height: 52px; border: 0; background: #f4e6cc; color: #1a120d; font-size: 17px; font-weight: 600; }
-button.primary:active { background: #e0cfaf; transform: translateY(1px); }
-button.primary:disabled { background: #3a2e25; color: #a8977f; transform: none; cursor: default; }
+button.primary[aria-disabled="false"]:active { background: #e0cfaf; transform: translateY(1px); }
+button.primary[aria-disabled="true"] { background: #3a2e25; color: #a8977f; transform: none; cursor: default; }
 :focus-visible { outline: 2px solid var(--copper); outline-offset: 2px; }
 
 header { display: flex; align-items: center; min-height: 44px; }
@@ -115,6 +117,9 @@ header > div { flex: 1; }
 @keyframes drift { from { transform: translateX(calc(var(--pot) / -100)); } to { transform: translateX(calc(var(--pot) / 100)); } }
 @keyframes flash { 30% { opacity: 1; } }
 
+/* Georgia's figures hang below the line unless asked. After the `font` shorthands, which reset this. */
+.badge .number, .finger-number, .price, output { font-variant-numeric: lining-nums; }
+
 /* Fields */
 label { display: flex; flex-direction: column; gap: 2px; font-size: 14px; }
 input:not([type="radio"]) { width: 100%; min-width: 0; height: 48px; padding: 0 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); font-size: 17px; }
@@ -133,6 +138,7 @@ legend { padding: 0; margin-bottom: 2px; font-size: 14px; }
 .tip input:focus-visible + span { outline: 2px solid var(--copper); outline-offset: 2px; }
 
 /* The place */
+.place .pot { width: min(100vw - 24px, 300px); }
 .title, .latest { text-align: center; }
 .price { font-size: 40px; }
 li { padding: 10px 12px; margin-bottom: 8px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); overflow-wrap: anywhere; }

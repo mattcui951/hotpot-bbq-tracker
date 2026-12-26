@@ -217,6 +217,137 @@ test('a failed write says so and keeps the screen', async ({ page }) => {
   await value(page, 'Broth').toHaveAttribute('aria-valuenow', '5');
 });
 
+test('invalid text is kept, explained after the field, and blocks Save', async ({ page }) => {
+  await rate(page);
+  await touch(page, 'broth', 0.45);
+  const bill = page.getByLabel('Bill total');
+  const amount = page.getByText('Type an amount like 231.40');
+  const whole = page.getByText('Type a whole number, 1 to 99');
+  await bill.fill('23x');
+  await expect(save(page)).toBeDisabled();
+  await expect(amount).toBeHidden();
+  await page.getByLabel('People').focus();
+  await expect(amount).toBeVisible();
+  await page.getByLabel('People').fill('100');
+  await expect(whole).toBeHidden();
+  await save(page).tap({ force: true });
+  await expect(whole).toBeVisible();
+  expect((await stored(page)).visits).toHaveLength(0);
+  await bill.fill('80');
+  await page.getByLabel('People').fill('2');
+  await expect(page.getByRole('alert')).toHaveCount(0);
+  await expect(page.locator('output')).toHaveText('$40 each');
+  await page.getByRole('button', { name: /^More/ }).tap();
+  await page.getByLabel('Alcohol on the bill').fill('3x');
+  await expect(page.locator('output')).toHaveText('-');
+  await expect(save(page)).toBeDisabled();
+  await page.getByRole('button', { name: /^More/ }).tap();
+  await expect(amount).toBeVisible();
+  await page.reload();
+  await expect(amount).toBeVisible();
+  await page.getByRole('button', { name: /^More/ }).tap();
+  await expect(page.getByLabel('Alcohol on the bill')).toHaveValue('3x');
+  await page.getByLabel('Alcohol on the bill').fill('');
+  await expect(save(page)).toBeEnabled();
+});
+
+test('the Saved bar does not cover Rate at 390 x 664', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 664 });
+  await rate(page);
+  await touch(page, 'broth', 0.45);
+  await fillMoney(page);
+  await save(page).tap();
+  const rateBox = (await page.getByRole('button', { name: 'Rate' }).boundingBox())!;
+  const bar = (await page.getByRole('status').boundingBox())!;
+  expect((await page.locator('.pot').boundingBox())!.width).toBe(300);
+  expect(rateBox.y + rateBox.height).toBeLessThanOrEqual(bar.y);
+});
+
+test('time stops on Place, an unchanged draft goes on Back, and Delete all takes the draft', async ({ page }) => {
+  const back = () => page.getByRole('button', { name: 'Back' }).tap();
+  await rate(page);
+  await back();
+  expect((await stored(page)).draft).toBeNull();
+  await page.reload();
+  await expect(page.getByRole('button', { name: 'Rate' })).toBeVisible();
+  await rate(page);
+  await touch(page, 'broth', 0.45);
+  await back();
+  const before = (await stored(page)).draft.ms;
+  await page.waitForTimeout(1500);
+  await rate(page);
+  await back();
+  expect((await stored(page)).draft.ms - before).toBeLessThan(1000);
+  await page.getByRole('button', { name: 'Delete all test ratings' }).tap();
+  await page.getByRole('button', { name: 'Delete', exact: true }).tap();
+  expect(await stored(page)).toMatchObject({ visits: [], draft: null, tip: 15 });
+});
+
+test('a second tab does not overwrite newer data', async ({ page, context }) => {
+  await rate(page);
+  await touch(page, 'broth', 0.45);
+  const other = await context.newPage();
+  await other.goto('/');
+  await value(other, 'Broth').toHaveAttribute('aria-valuenow', '5');
+  await save(other).tap();
+  // The first tab takes the saved visit and leaves its stale draft.
+  await expect(page.locator('li')).toHaveCount(1);
+  // Leaving both pages (the hidden write) keeps it.
+  await page.reload();
+  await other.reload();
+  await expect(page.locator('li')).toHaveCount(1);
+  expect((await stored(page)).draft).toBeNull();
+  await rate(other);
+  await touch(other, 'meat', 0.45);
+  await rate(page);
+  await value(page, 'Meat').toHaveAttribute('aria-valuenow', '5');
+});
+
+test('reduced motion stops the drift and the rim flash', async ({ page }) => {
+  const animation = (selector: string) => page.locator(selector).first().evaluate((e) => getComputedStyle(e).animationName);
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await rate(page);
+  await touch(page, 'broth', 0.99);
+  expect(await animation('.liquid')).toBe('drift');
+  expect(await animation('.flash')).toBe('flash');
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await touch(page, 'meat', 0.99);
+  expect(await animation('.liquid')).toBe('none');
+  expect(await animation('.flash')).toBe('none');
+  await expect(page.locator('.flash')).toHaveCSS('opacity', '0');
+});
+
+test('a second finger is ignored and a cancelled touch restores the value', async ({ page, browserName }) => {
+  test.skip(browserName !== 'chromium', 'real multi-touch and cancel need CDP');
+  await rate(page);
+  const cdp = await page.context().newCDPSession(page);
+  const send = (type: 'touchStart' | 'touchMove' | 'touchEnd' | 'touchCancel', ...touchPoints: { x: number; y: number; id: number }[]) =>
+    cdp.send('Input.dispatchTouchEvent', { type, touchPoints });
+  const first = async (d: number) => ({ ...(await at(page, 'broth', d)), id: 1 });
+  const second = async (d: number) => ({ ...(await at(page, 'meat', d)), id: 2 });
+  const number = page.getByTestId('finger-number');
+
+  await send('touchStart', await first(0.45));
+  await send('touchStart', await first(0.45), await second(0.85));
+  await send('touchMove', await first(0.45), await second(0.95));
+  await expect(number).toHaveText('5');
+  await value(page, 'Meat').toHaveAttribute('aria-valuetext', 'not scored');
+  await send('touchEnd');
+  await value(page, 'Broth').toHaveAttribute('aria-valuenow', '5');
+  await value(page, 'Meat').toHaveAttribute('aria-valuetext', 'not scored');
+
+  await send('touchStart', await first(0.5));
+  await send('touchMove', await first(0.85));
+  await expect(number).toHaveText('9');
+  await send('touchCancel');
+  await expect(number).toBeHidden();
+  await value(page, 'Broth').toHaveAttribute('aria-valuenow', '5');
+  // Neither made an undo step: one Undo empties the pot.
+  await page.getByRole('button', { name: 'Undo' }).tap();
+  await value(page, 'Broth').toHaveAttribute('aria-valuetext', 'not scored');
+  await expect(page.getByRole('button', { name: 'Undo' })).toBeDisabled();
+});
+
 for (const height of [664, 553]) {
   test(`the rating screen does not scroll at height ${height}`, async ({ page }) => {
     await page.setViewportSize({ width: height === 664 ? 390 : 375, height });
@@ -232,6 +363,15 @@ for (const height of [664, 553]) {
     await page.getByRole('button', { name: /^More/ }).tap();
     await page.reload();
     await expect(page.getByRole('alert')).toBeVisible();
+    await expect(save(page)).toBeInViewport({ ratio: 1 });
+    expect(await overflow()).toBeLessThanOrEqual(0);
+    await page.getByLabel('Bill total').fill('1x');
+    await page.getByLabel('People').fill('0');
+    await page.getByRole('button', { name: /^More/ }).tap();
+    await page.getByLabel('Alcohol on the bill').fill('3x');
+    await page.getByRole('button', { name: /^More/ }).tap();
+    await page.reload();
+    await expect(page.getByRole('alert')).toHaveCount(2);
     await expect(save(page)).toBeInViewport({ ratio: 1 });
     expect(await overflow()).toBeLessThanOrEqual(0);
     for (const target of await page.locator('button, input:not([type=radio])').all()) {
