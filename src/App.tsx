@@ -18,6 +18,7 @@ function newDraft(way: Who, tip: number): Draft {
     date: `${now.getFullYear()}-${two(now.getMonth() + 1)}-${two(now.getDate())}`,
     meal: now.getHours() < 16 ? 'lunch' : 'dinner',
     ms: 0,
+    note: '',
   };
 }
 
@@ -33,7 +34,7 @@ const scoreLine = (v: Visit) =>
 export function App() {
   const [initial] = useState(() => load(storage));
   const [data, setData] = useState<Data>(initial.data);
-  // A draft of one person opens where it was. One scored together waits on the place, as the panels have no way out.
+  // A draft of one person opens where it was. One scored together waits on the place.
   const [screen, setScreen] = useState<'place' | 'intro' | 'rate' | 'saved'>(initial.data.draft?.way === 'me' ? 'rate' : 'place');
   const [notSaved, setNotSaved] = useState(initial.data.draft?.way === 'me');
   const [slide, setSlide] = useState(false);
@@ -47,8 +48,6 @@ export function App() {
   const since = useRef<number | null>(null);
   const latest = useRef(data);
   const writable = useRef(initial.writable);
-  // The line for next time of a visit that was undone, for when it is saved again.
-  const undoneNote = useRef('');
 
   function withTime(d: Data): Data {
     const now = performance.now();
@@ -140,16 +139,15 @@ export function App() {
   }
 
   function start(way: Who) {
-    undoneNote.current = '';
     commit({ ...latest.current, draft: newDraft(way, latest.current.tip) });
     open();
   }
 
-  /** Back on the first question: a draft with nothing in it goes. */
+  /** Back on the first question, or "Leave" on the panels: a draft with nothing in it goes. */
   function leave() {
     const now = withTime(latest.current);
     const d = now.draft!;
-    const empty = PARTS.every((p) => d.scores[p] === null) && !d.bill && !d.drinks && d.people === null && d.tip === now.tip;
+    const empty = PARTS.every((p) => d.scores[p] === null) && !d.bill && !d.drinks && d.people === null && d.tip === now.tip && !d.note;
     commit(empty ? { ...now, draft: null } : now);
     setScreen('place');
   }
@@ -164,10 +162,9 @@ export function App() {
       date: d.date, meal: d.meal, scores: d.scores,
       bill: d.bill || null, people: d.people, alcohol: d.drinks || null, tip: d.tip,
       currency: 'CAD', who: d.way, type: 'hotpot',
-      note: undoneNote.current,
+      note: d.note,
       seconds: Math.round(d.ms / 1000),
     };
-    undoneNote.current = '';
     commit({ ...now, visits: [visit, ...now.visits], draft: null, tip: d.tip });
     setSaved({ id: visit.id, draft: d });
     setNotSaved(false);
@@ -176,8 +173,8 @@ export function App() {
 
   function undoSave() {
     const { id, draft } = saved!;
-    undoneNote.current = latest.current.visits.find((v) => v.id === id)?.note ?? '';
-    commit({ ...latest.current, visits: latest.current.visits.filter((v) => v.id !== id), draft: { ...draft, step: BILL_STEP } });
+    const note = latest.current.visits.find((v) => v.id === id)?.note ?? '';
+    commit({ ...latest.current, visits: latest.current.visits.filter((v) => v.id !== id), draft: { ...draft, step: BILL_STEP, note } });
     setSaved(null);
     open();
   }
@@ -212,7 +209,7 @@ export function App() {
         {draft.step >= BILL_STEP ? (
           <Bill draft={draft} notSaved={notSaved} onChange={edit} onSave={saveVisit} onBack={() => goTo(draft.way === 'me' ? PARTS.length - 1 : 0)} />
         ) : draft.way === 'table' ? (
-          <Panels draft={draft} onScore={score} onBill={toBill} />
+          <Panels draft={draft} onScore={score} onBill={toBill} onLeave={leave} />
         ) : (
           <Question
             key={draft.step}

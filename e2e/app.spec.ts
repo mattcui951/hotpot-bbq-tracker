@@ -51,6 +51,25 @@ const save = (page: Page) => button(page, /^Save( without a price)?$/);
 const whole = ['Broth 9', 'Meat 5', 'Sauce bar 8', 'Service 7'];
 const names = (page: Page) => page.locator('.landing li').evaluateAll((rows) => rows.map((r) => (r as HTMLElement).dataset.name));
 const tile = (page: Page, part: string) => page.locator('.tile', { hasText: part }).locator('strong');
+/** At least 8px between the lowest keys and Save. */
+async function apart(page: Page) {
+  const lowest = (await button(page, 'Delete').boundingBox())!;
+  expect((await save(page).boundingBox())!.y - (lowest.y + lowest.height)).toBeGreaterThanOrEqual(7.9);
+}
+/** Leave above Skip, 52px and 8px apart, centred, and on top of nothing. */
+async function middleClear(page: Page) {
+  const [leave, skip] = [(await button(page, 'Leave').boundingBox())!, (await button(page, 'Skip').boundingBox())!];
+  expect([leave.width, leave.height, skip.width, skip.height, skip.y - leave.y - leave.height].map(Math.round)).toEqual([52, 52, 52, 52, 8]);
+  const size = page.viewportSize()!;
+  expect(Math.abs(leave.x + 26 - size.width / 2)).toBeLessThan(1);
+  expect(Math.abs((leave.y + skip.y + 52) / 2 - size.height / 2)).toBeLessThan(1);
+  for (const other of await page.locator('.face h2, .face button, .face .given').all()) {
+    const o = (await other.boundingBox())!;
+    for (const m of [leave, skip]) {
+      expect(o.x < m.x + m.width && m.x < o.x + o.width && o.y < m.y + m.height && m.y < o.y + o.height, await other.innerText()).toBe(false);
+    }
+  }
+}
 const fits = async (page: Page) => expect(await page.evaluate(() => document.documentElement.scrollHeight - innerHeight)).toBeLessThanOrEqual(0);
 
 test('a whole rating stays after closing and reopening', async ({ page, context }) => {
@@ -215,6 +234,76 @@ test('quick taps on Save give one visit, and Undo returns to the filled bill', a
   // Closed here, it opens on the place.
   await page.reload();
   await expect(button(page, 'Rate this dinner')).toBeVisible();
+});
+
+test('a double tap on Skip or Next passes one question only', async ({ page }) => {
+  await rate(page);
+  const twice = async (name: string) => {
+    const box = (await button(page, name).boundingBox())!;
+    const x = box.x + box.width / 2, y = box.y + box.height / 2;
+    await page.touchscreen.tap(x, y);
+    await page.touchscreen.tap(x, y);
+    await page.waitForTimeout(500);
+  };
+  await on(page, 'Broth');
+  await twice('Skip');
+  expect((await stored(page)).draft.step).toBe(1);
+  await tap(page, 'Back');
+  await on(page, 'Broth');
+  await tap(page, 'Broth 9');
+  await on(page, 'Meat');
+  await tap(page, 'Back');
+  await on(page, 'Broth');
+  await twice('Next');
+  expect((await stored(page)).draft.step).toBe(1);
+});
+
+test('the line for next time survives Undo and then closing the page', async ({ page }) => {
+  await rate(page);
+  await answers(page, ...whole);
+  await tap(page, 'Save without a price');
+  await page.getByLabel('For next time').fill('Sit by the window');
+  await tap(page, 'Undo');
+  expect((await stored(page)).draft.note).toBe('Sit by the window');
+  await page.reload();
+  await tap(page, 'Save without a price');
+  await expect(page.getByLabel('For next time')).toHaveValue('Sit by the window');
+  expect((await stored(page)).visits[0].note).toBe('Sit by the window');
+});
+
+test('Leave on the panels keeps the draft, and the finger presses nothing on the place', async ({ page, browserName }) => {
+  await page.evaluate(() => document.addEventListener('click', (e) => {
+    if ((e.target as Element).closest('.place-screen')) document.body.dataset.pressed = 'yes';
+  }, true));
+  const together = async () => {
+    await tap(page, 'Score together');
+    await tap(page, 'Start');
+  };
+  /** A finger that stays down for a while after the place is up. */
+  const leave = async () => {
+    await page.evaluate(() => delete document.body.dataset.pressed); // "Score together" was on the place
+    if (browserName !== 'chromium') return tap(page, 'Leave');
+    const cdp = await page.context().newCDPSession(page);
+    const b = (await button(page, 'Leave').boundingBox())!;
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: b.x + b.width / 2, y: b.y + b.height / 2, id: 1 }] });
+    await expect(page.locator('.place-screen')).toBeVisible();
+    await page.waitForTimeout(100);
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  };
+  await together();
+  await leave();
+  await expect(button(page, 'Rate this dinner')).toBeVisible();
+  expect((await stored(page)).draft).toBeNull();
+  await together();
+  await keys(page, 'Broth 9');
+  await leave();
+  await expect(button(page, 'Continue rating')).toBeVisible();
+  await page.waitForTimeout(500);
+  await expect(page.locator('.place-screen')).toBeVisible();
+  expect(await page.evaluate(() => document.body.dataset.pressed)).toBeUndefined();
+  expect((await stored(page)).draft).toMatchObject({ way: 'table', scores: { broth: 9 } });
+  await tap(page, 'Continue rating');
+  await expect(button(page, 'Broth change')).toBeVisible();
 });
 
 test('a draft on the place: continue, throw away and Undo', async ({ page }) => {
@@ -442,7 +531,8 @@ for (const height of [664, 553]) {
       await fits(page);
       await reachable('.bill button:not(.choices button)');
       await reachable('.choices button', 40);
-      for (const key of await page.locator('.key').all()) expect((await key.boundingBox())!.height).toBeGreaterThanOrEqual(64);
+      for (const key of await page.locator('.key').all()) expect((await key.boundingBox())!.height).toBeGreaterThanOrEqual(height < 600 ? 60 : 64);
+      await apart(page);
     };
     await billFits();
     await typeDrinks(page);
@@ -455,11 +545,13 @@ for (const height of [664, 553]) {
     await answers(page, 'Broth skip', 'Meat skip', 'Sauce bar skip', 'Service skip');
     await expect(page.getByRole('alert')).toBeVisible();
     await fits(page);
+    await apart(page);
     await keys(page, '1', '00');
     await page.reload();
     await expect(page.getByText('Not saved yet')).toBeVisible();
     await expect(save(page)).toBeInViewport({ ratio: 0.99 });
     await fits(page);
+    await apart(page);
     await tap(page, 'Back');
     for (let i = 0; i < 3; i++) {
       await on(page, ['Service', 'Sauce bar', 'Meat'][i]);
@@ -481,6 +573,7 @@ for (const height of [664, 553]) {
       }
     };
     await panelFits();
+    await middleClear(page);
     await keys(page, 'Broth 10', 'Meat none', 'Sauce bar 10');
     await panelFits();
     expect(await page.locator('.face').evaluateAll((faces) => faces.filter((f) => f.scrollHeight > f.clientHeight || f.scrollWidth > f.clientWidth).length)).toBe(0);
@@ -529,6 +622,10 @@ test('pictures', async ({ page, browserName }) => {
   await shot('07-together-empty');
   await keys(page, 'Broth 8', 'Sauce bar 6');
   await shot('08-together-half');
+  await page.setViewportSize({ width: 375, height: 553 });
+  await middleClear(page);
+  await shot('15-together-375x553');
+  await page.setViewportSize({ width: 390, height: 664 });
   await keys(page, 'Meat none', 'Service 9');
   await typeBill(page);
   await tap(page, 'Save');
@@ -547,6 +644,9 @@ test('pictures', async ({ page, browserName }) => {
   await tap(page, 'Continue rating');
   await on(page, 'Broth');
   await shot('13-question-1-375x553');
-  for (const name of ['Next', 'Skip', 'Skip', 'Skip']) await tap(page, name);
+  for (const name of ['Next', 'Skip', 'Skip', 'Skip']) {
+    await page.waitForTimeout(350);
+    await tap(page, name);
+  }
   await shot('14-bill-375x553');
 });

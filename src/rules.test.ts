@@ -93,12 +93,16 @@ it('converts a draft of the old form and keeps old visits', () => {
   const { data } = load(memory(JSON.stringify({ v: 1, tip: 15, visits: [visit], draft: old })).storage);
   expect(data.visits).toEqual([visit]);
   expect(data.draft).toEqual({
+    note: '',
     way: 'me', step: 1, scores: old.scores, bill: 23140, drinks: 0, people: 4, tip: 18, date: '2026-12-26', meal: 'dinner', ms: 5000,
   });
   const full = { ...old, scores: { broth: 1, meat: 2, sauce: 'none', service: 3 }, bill: '', people: '0', alcohol: '36' };
   expect(load(memory(JSON.stringify({ v: 1, tip: 15, visits: [], draft: full })).storage).data.draft).toMatchObject({
     step: 4, bill: 0, people: null, drinks: 3600,
   });
+  // A draft from before the line for next time was kept in it.
+  const noLine = { ...data.draft, note: undefined };
+  expect(load(memory(JSON.stringify({ v: 1, tip: 15, visits: [], draft: noLine })).storage).data.draft).toEqual(data.draft);
 });
 
 it('keeps a copy of unreadable storage and starts empty', () => {

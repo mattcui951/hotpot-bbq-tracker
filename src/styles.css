@@ -127,7 +127,12 @@ li { margin-bottom: 8px; padding: 10px 12px; border-radius: 12px; background: va
 .choices button { flex: 1; min-width: 40px; min-height: 48px; padding: 0; }
 .pad { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; margin-top: auto; }
 .key { min-height: 64px; font-size: 22px; }
+/* 8px from the keys, with the column's 1px, so that a slip from Delete does not save. The warning line is wider than that. */
+.pad + .save { margin-top: 7px; }
 .save { min-height: 48px; }
+@media (max-height: 599.98px) {
+  .key { min-height: 60px; }
+}
 
 /* Score together */
 .intro { display: flex; flex: 1; flex-direction: column; justify-content: center; gap: 24px; text-align: center; font: 600 24px/1.35 var(--serif); }
@@ -152,7 +157,8 @@ li { margin-bottom: 8px; padding: 10px 12px; border-radius: 12px; background: va
 .panel .numbers button { min-width: 44px; min-height: 44px; height: 44px; aspect-ratio: auto; font-size: 22px; }
 .panel .text[aria-pressed="true"] { font-weight: 700; }
 .given { font: 600 72px/1 var(--serif); }
-.skip { position: absolute; top: 50%; left: 50%; width: 52px; height: 52px; padding: 0; transform: translate(-50%, -50%); border: 1px solid #fff8ec; border-radius: 50%; background: #17120e; color: #fff8ec; font-size: 14px; }
+.centre { position: absolute; top: 50%; left: 50%; display: flex; flex-direction: column; gap: 8px; transform: translate(-50%, -50%); }
+.round { width: 52px; height: 52px; padding: 0; border: 1px solid #fff8ec; border-radius: 50%; background: #17120e; color: #fff8ec; font-size: 14px; }
 
 /* After saving */
 .end { text-align: center; }

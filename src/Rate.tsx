@@ -4,7 +4,7 @@ import type { Draft } from './store';
 
 export const picture = (part: Part) => `${import.meta.env.BASE_URL}art/${part}.webp`;
 
-// A double tap on one question must not score the next.
+// A double tap on one question must not score or skip the next.
 const ANSWER_WAIT_MS = 300;
 
 export const Arrow = ({ onClick }: { onClick: () => void }) => (
@@ -63,7 +63,7 @@ export function Question({ draft, slide, notSaved, onAnswer, onNext, onBack }: Q
       <Top
         onBack={onBack}
         notSaved={notSaved}
-        right={<button type="button" className="text" onClick={() => !picked && onNext()}>{score === null ? 'Skip' : 'Next'}</button>}
+        right={<button type="button" className="text" onClick={() => !picked && performance.now() - shownAt.current >= ANSWER_WAIT_MS && onNext()}>{score === null ? 'Skip' : 'Next'}</button>}
       >
         <p>{draft.step + 1} of 5</p>
       </Top>
@@ -153,10 +153,10 @@ export function Bill({ draft, notSaved, onChange, onSave, onBack }: BillProps) {
   );
 }
 
-type PanelsProps = { draft: Draft; onScore: (part: Part, score: Score) => void; onBill: () => void };
+type PanelsProps = { draft: Draft; onScore: (part: Part, score: Score) => void; onBill: () => void; onLeave: () => void };
 
 /** Everyone at once, the phone in the middle of the table. */
-export function Panels({ draft, onScore, onBill }: PanelsProps) {
+export function Panels({ draft, onScore, onBill, onLeave }: PanelsProps) {
   const [changing, setChanging] = useState<Partial<Record<Part, boolean>>>({});
   // Coming back here never moves on by itself until an answer changes.
   const [armed, setArmed] = useState(false);
@@ -169,10 +169,9 @@ export function Panels({ draft, onScore, onBill }: PanelsProps) {
   }, [armed, ready]);
 
   // No clicks or gestures from touches: every finger counts on pointer down, and no ghost click lands on the bill.
-  const noGestures = useCallback((table: HTMLDivElement) => {
-    const stop = (e: TouchEvent) => e.preventDefault();
-    table.addEventListener('touchstart', stop, { passive: false });
-    return () => table.removeEventListener('touchstart', stop);
+  // The listener stays when the table goes: the finger that left it must not press what comes up under it.
+  const noGestures = useCallback((table: HTMLDivElement | null) => {
+    table?.addEventListener('touchstart', (e) => e.preventDefault(), { passive: false });
   }, []);
   const press = (act: () => void) => ({
     onPointerDown: (e: { button: number }) => e.button === 0 && act(),
@@ -217,7 +216,10 @@ export function Panels({ draft, onScore, onBill }: PanelsProps) {
             </section>
           );
         })}
-        <button type="button" className="skip" {...press(onBill)}>Skip</button>
+        <div className="centre">
+          <button type="button" className="round" {...press(onLeave)}>Leave</button>
+          <button type="button" className="round" {...press(onBill)}>Skip</button>
+        </div>
       </div>
     </main>
   );

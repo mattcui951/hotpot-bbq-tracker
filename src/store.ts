@@ -38,6 +38,8 @@ export interface Draft {
   date: string;
   meal: Meal;
   ms: number;
+  /** The line for next time of a visit that was undone. */
+  note: string;
 }
 
 /** `visits` is newest first. */
@@ -69,6 +71,7 @@ function convert(old: any): Draft {
     date: old.date,
     meal: old.meal,
     ms: old.ms,
+    note: '',
   };
 }
 
@@ -82,7 +85,9 @@ function parse(text: string): Data {
     d.visits.every((v: any) => hasScores(v) && typeof v.date === 'string') &&
     (d.draft === null || old || (hasScores(d.draft) && typeof d.draft.bill === 'number' && typeof d.draft.step === 'number'));
   if (!ok) throw new Error('not tracker data');
-  return old ? { ...d, draft: convert(d.draft) } : d;
+  if (d.draft === null) return d;
+  // A draft from before the line was kept has none.
+  return { ...d, draft: old ? convert(d.draft) : { note: '', ...d.draft } };
 }
 
 /** `writable` is false when unreadable text could not be copied, so that it is never overwritten. */
