@@ -9,6 +9,9 @@ const pct = (n: number) => `${n * 100}%`;
 const DIR: Record<Part, [number, number]> = { broth: [-1, -1], meat: [1, -1], sauce: [-1, 1], service: [1, 1] };
 const LIQUID: Part[] = ['broth', 'service'];
 const EDGE_REACH_PX = 26;
+// 1% of the pot's width of spare picture on each side of a liquid, for the drift.
+const spare = 0.01 / (2 * r);
+const foodBox: CSSProperties = { left: pct(-spare), top: pct(-spare), width: pct(1 + 2 * spare), height: pct(1 + 2 * spare) };
 
 const circleBox: CSSProperties = { left: pct(cx - r), top: pct(cy - r), width: pct(2 * r), height: pct(2 * r) };
 
@@ -115,6 +118,7 @@ export function Pot({ scores, onSet }: Props) {
             <div className={live?.part === part ? 'fill live' : 'fill'} data-part={part} style={{ clipPath: `circle(${fill * 50}% at 50% 50%)` }}>
               <img
                 className={LIQUID.includes(part) ? 'food liquid' : 'food'}
+                style={foodBox}
                 src={art(part)}
                 alt=""
                 draggable={false}

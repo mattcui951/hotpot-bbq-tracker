@@ -9,7 +9,7 @@ A tracker for hot pot and barbecue restaurants. This is the first step: one work
 - Save, close the page, open it again: everything is still there, including a rating you have not saved yet.
 - Undo, and delete all test ratings.
 
-Ratings are kept only in the browser on the phone. There is no list of places, map, search, account, photo or offline use yet, and the pictures are plain stand-ins.
+Ratings are kept only in the browser on the phone. There is no list of places, map, search, account, photo or offline use yet.
 
 ## How to run it
 

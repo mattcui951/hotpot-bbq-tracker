@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { POT_ART } from '../src/art';
 
 type Part = 'broth' | 'meat' | 'sauce' | 'service';
 const DIR = { broth: [-1, -1], meat: [1, -1], sauce: [-1, 1], service: [1, 1] } as const;
@@ -21,8 +22,8 @@ test.afterEach(() => {
 /** The screen point `distance` inner radii from the centre, on the diagonal of a quarter. */
 async function at(page: Page, part: Part, distance: number) {
   const box = (await page.getByTestId('pot-surface').boundingBox())!;
-  const d = (distance * 0.36 * box.width) / Math.SQRT2;
-  return { x: box.x + box.width / 2 + DIR[part][0] * d, y: box.y + box.height / 2 + DIR[part][1] * d };
+  const d = (distance * POT_ART.radius * box.width) / Math.SQRT2;
+  return { x: box.x + POT_ART.centerX * box.width + DIR[part][0] * d, y: box.y + POT_ART.centerY * box.height + DIR[part][1] * d };
 }
 async function touch(page: Page, part: Part, distance: number) {
   const p = await at(page, part, distance);
@@ -392,13 +393,20 @@ test('screenshots', async ({ page, browserName }) => {
   await shot('2-rate-before');
   await touch(page, 'broth', 0.85);
   const f = await finger(page, 'meat', 0.3);
-  await f.move(0.65);
+  await f.move(0.45);
   await shot('3-rate-half-finger-down');
   await f.lift();
-  await page.getByRole('button', { name: 'Sauce bar: none' }).tap();
+  await touch(page, 'sauce', 0.75);
+  await touch(page, 'service', 0.65);
+  await shot('6-rate-full');
   await fillMoney(page);
   await page.getByLabel('For next time').blur();
   await shot('4-rate-more-open');
   await save(page).tap();
   await shot('5-place-saved');
+  await rate(page);
+  await touch(page, 'broth', 0.85);
+  await touch(page, 'meat', 0.45);
+  await page.getByRole('button', { name: 'Sauce bar: none' }).tap();
+  await shot('7-rate-none-and-not-scored');
 });

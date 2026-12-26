@@ -66,8 +66,9 @@ header > div { flex: 1; }
 .layer { pointer-events: none; }
 .fill { position: absolute; inset: 0; transition: clip-path 140ms ease-out; }
 .fill.live { transition: none; }
-/* 1% of the pot's width of spare picture on each side, for the drift. */
-.food { position: absolute; left: -1.39%; top: -1.39%; width: 102.78%; height: 102.78%; }
+.food { position: absolute; }
+/* On the parent, or the circle clip would cut the shadow off. */
+.quarter-clip { filter: drop-shadow(0 0 5px rgb(0 0 0 / 55%)); }
 .surface { touch-action: none; }
 .slider { position: absolute; }
 .slider.broth { border-radius: 100% 0 0 0; }
