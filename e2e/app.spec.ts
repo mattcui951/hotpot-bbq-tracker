@@ -11,7 +11,7 @@ test.beforeEach(async ({ page }) => {
   foreign = [];
   page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
   page.on('pageerror', (e) => errors.push(String(e)));
-  page.on('request', (r) => !/^(http:\/\/127\.0\.0\.1:4631\/|data:)/.test(r.url()) && foreign.push(r.url()));
+  page.on('request', (r) => !/^(http:\/\/127\.0\.0\.1:4632\/|data:)/.test(r.url()) && foreign.push(r.url()));
   await page.goto('/');
 });
 test.afterEach(() => {
